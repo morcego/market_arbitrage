@@ -1,0 +1,2 @@
+gtin,marketplace,external_id,seller,url,price,currency,shipping,available,condition,observed_at
+2000000000008,BG Retail,example-bg,Synthetic Bulgarian Store,https://bg.example/toy,89.99,EUR,0,true,new,2025-01-02T10:00:00Z
