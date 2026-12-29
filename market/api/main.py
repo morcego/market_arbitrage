@@ -15,13 +15,14 @@ from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from market.adapters.feeds import CSVAdapter
-from market.application.discovery import discover, policy
+from market.application.discovery import discover, latest_run, policy
 from market.application.imports import ingest
 from market.domain.catalog import Condition, Country, MarketData, ProductData, RateData
 from market.domain.finance import Result, Simulation, StrategyConfiguration, calculate
 from market.infrastructure.db import SessionFactory
 from market.infrastructure.models import (
     ArbitrageOpportunity,
+    DiscoveryRun,
     ExchangeRate,
     Marketplace,
     Offer,
@@ -67,6 +68,7 @@ class EntityView(BaseModel):
 
 
 class ProductView(ProductData, EntityView):
+    gtin: str  # Keep legacy catalog entries readable.
     created_at: datetime
     updated_at: datetime
 
@@ -101,6 +103,7 @@ class ObservationView(PriceView):
 
 
 class OpportunityView(Result, EntityView):
+    run_id: UUID | None
     calculated_at: datetime
     source_id: UUID
     destination_id: UUID
@@ -135,7 +138,7 @@ def health() -> dict[str, str]:
 
 @router.get("/ready")
 def ready(db: DB) -> JSONResponse:
-    if not db.scalar(text("select to_regclass('opportunities') is not null")):
+    if not db.scalar(text("select to_regclass('discovery_runs') is not null")):
         return JSONResponse({"status": "migrations required"}, 503)
     return JSONResponse({"status": "ready"})
 
@@ -251,6 +254,11 @@ def upload(
 
 
 class DiscoverySummary(BaseModel):
+    run_id: UUID = Field(validation_alias="id")
+    source: str
+    destination: str
+    synthetic: bool
+    completed_at: datetime
     calculated_at: datetime
     calculated: int
     eligible: int
@@ -258,8 +266,17 @@ class DiscoverySummary(BaseModel):
 
 
 @router.post("/opportunities/discover", response_model=DiscoverySummary)
-def run(db: DB, source: Country = "DE", destination: Country = "BG") -> dict[str, Any]:
-    return discover(db, source, destination)
+def run(
+    db: DB, source: Country = "DE", destination: Country = "BG", synthetic: bool = False
+) -> DiscoveryRun:
+    return discover(db, source, destination, synthetic)
+
+
+@router.get("/discovery-runs/latest", response_model=DiscoverySummary | None)
+def latest(
+    db: DB, source: Country = "DE", destination: Country = "BG", synthetic: bool = False
+) -> DiscoveryRun | None:
+    return latest_run(db, source, destination, synthetic)
 
 
 @router.get("/opportunities", response_model=list[OpportunityView])
@@ -267,10 +284,24 @@ def opportunities(
     db: DB,
     page: Paging,
     eligible: bool | None = True,
+    run_id: UUID | None = None,
+    latest: bool | None = None,
+    source: Country = "DE",
+    destination: Country = "BG",
     calculated_at: AwareDatetime | None = None,
     sort: Literal["profit", "margin", "roi", "calculated_at"] = "profit",
 ) -> list[Any]:
-    q = select(ArbitrageOpportunity)
+    synthetic = bool(page.synthetic)
+    q = select(ArbitrageOpportunity).filter_by(synthetic=synthetic)
+    if latest or (latest is None and not run_id and not calculated_at):
+        if run_id or calculated_at:
+            raise ValueError("latest conflicts with run_id or calculated_at")
+        current = latest_run(db, source, destination, synthetic)
+        if current is None:
+            return []
+        run_id = current.id
+    if run_id:
+        q = q.filter_by(run_id=run_id)
     if eligible is not None:
         q = q.filter_by(eligible=eligible)
     if calculated_at:

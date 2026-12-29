@@ -111,3 +111,15 @@ def test_invalid_quotes():
         example(sale=".01", discount=".99")
     with pytest.raises(ValueError):
         example(shipping=None)
+
+
+def test_last_mile_shipping():
+    r = example(last_mile_shipping="4.56")
+    assert r.landed_cost == D("52.20")
+    assert r.profit == D("28.49")
+    assert r.max_purchase == D("49.99")
+    assert r.break_even == D("65.02")
+    assert not r.eligible
+    assert example(last_mile_shipping="4.55").eligible
+    with pytest.raises(ValueError):
+        example(last_mile_shipping="-1")

@@ -19,18 +19,18 @@ Open [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI JSON](http://127.0.0.1
 
 ## Discover opportunities
 
-The shell example uses jq to select the exact run. Without jq, copy calculated_at from the first response into the second request.
+Discovery defaults to real data. Use synthetic=true for the seeded catalog.
 
 ```sh
 api=http://127.0.0.1:8000/api/v1
-run=$(curl -fsS -X POST "$api/opportunities/discover?source=DE&destination=BG")
-echo "$run"
-curl -fsSG "$api/opportunities" \
-  --data-urlencode "calculated_at=$(echo "$run" | jq -r .calculated_at)" \
-  -d 'eligible=true&sort=profit&descending=true&limit=5'
+curl -fsS -X POST "$api/opportunities/discover?source=DE&destination=BG&synthetic=true"
+curl -fsS "$api/discovery-runs/latest?synthetic=true"
+curl -fsS "$api/opportunities?synthetic=true&latest=true&sort=profit&descending=true&limit=5"
 ```
 
-On fresh defaults, 30 products across six categories and four marketplaces yield 120 offers and 3,570 observations over 30 days. Five listings stop reporting six days early. Expect 95 calculated pairs, 22 eligible, 16 unavailable and 9 stale. Two local reference offers for one product can yield two results. Compare competing references before drawing conclusions. The €1,500 portfolio is context only. Each comparison tests one unit against a €300 landed-cost limit.
+To pin results to a specific run, replace `latest=true` with `run_id=<UUID>` using the UUID from the POST response. An empty latest run returns no opportunities even if an earlier run qualified.
+
+On fresh defaults, 30 products across six categories and four marketplaces yield 120 offers and 3,570 observations over 30 days. Five listings stop reporting six days early. Each source produces at most one result against the cheapest valid delivered competitor of matching condition. Missing competitor FX blocks that comparison. The €1,500 portfolio is context only. Each comparison tests one unit against a €300 landed-cost limit.
 
 The seed uses UTC midnight, daily variation, short promotions and stock changes. Repeating it on the same UTC day adds no observations. Rerun to refresh stale demo prices on later days. Discovery saves a new snapshot each time.
 

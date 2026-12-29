@@ -12,7 +12,7 @@ Gross mode takes purchase and sale prices as cash amounts. Both VAT adjustments 
 
 ## Calculation
 
-Let P be converted purchase price, H converted domestic shipping plus flat international freight plus per_kg times ceiling(weight_kg), and F packaging plus advertising plus payment_fixed. Let i and o be input and output VAT rates.
+Let P be converted purchase price, H converted domestic shipping plus flat international freight plus per_kg times ceiling(weight_kg), and F packaging plus advertising plus payment_fixed plus last_mile_shipping. Let i and o be input and output VAT rates.
 
 ```text
 S = round_cent((destination price + destination shipping) × destination FX × (1 − discount))
@@ -28,6 +28,6 @@ max_purchase = floor_cent((cap − H) × (1 + i))
 eligible = L ≤ cap
 ```
 
-S is the delivered gross selling price. R is revenue, L is landed cost and profit is estimated net contribution before overhead and income taxes. There is no separate last-mile expense in this model. Supply effective fixed costs where applicable. Max purchase is the gross product-only amount in reference currency. Null indicates no positive cent amount qualifies. Reject nonpositive retention or rounded sale. Thresholds include equality, tested before display rounding with VAT denominators cleared. Round money half up and ratios to six decimals, except the conservative break-even and cap rounding above.
+S is the delivered gross selling price. R is revenue, L is landed cost and profit is estimated net contribution before overhead and income taxes. last_mile_shipping defaults to zero. Set it to the seller’s effective outbound delivery cost in reference currency. It reduces contribution and maximum purchase and raises break-even, while landed cost remains unchanged. Destination shipping is part of the competitor’s delivered price. Max purchase is the gross product-only amount in reference currency. Null indicates no positive cent amount qualifies. Reject nonpositive retention or rounded sale. Thresholds include equality, tested before display rounding with VAT denominators cleared. Round money half up and ratios to six decimals, except the conservative break-even and cap rounding above.
 
 For a €50 purchase, €100 competing price, 1 kg and zero quoted shipping, defaults yield €95 sale, €52.20 landed, €33.05 contribution, 34.7895% margin, 63.3142% ROI, €60.22 break-even and €54.55 maximum purchase.

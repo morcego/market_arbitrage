@@ -50,22 +50,47 @@ def test_discovery(api):
     assert len(c.get("products?synthetic=true").json()) == 30
     assert len(c.get("products?category=Toys").json()) == 5
     assert len(c.get("marketplaces?country=DE").json()) == 2
-    assert len(c.get("offers?limit=200").json()) == 120
+    offers = {o["id"]: o for o in c.get("offers?limit=200").json()}
+    assert len(offers) == 120
+    sources = [o for o in offers.values() if o["seller"].startswith("Synthetic DE")]
     assert c.get("offers?available=false").json()
-    run = c.post("opportunities/discover").json()
-    assert run["eligible"] == 22 and run["calculated"] == 95
-    assert run["rejected"] == {"unavailable": 16, "stale": 9}
-    hits = c.get(
-        "opportunities",
-        params={"calculated_at": run["calculated_at"], "descending": True},
-    ).json()
-    assert len(hits) == 22
-    assert all(r["synthetic"] and r["eligible"] for r in hits)
-    assert len(c.get("opportunities?eligible=false&limit=200").json()) == 73
+    assert c.post("opportunities/discover").json()["calculated"] == 0
+    assert c.get("discovery-runs/latest?synthetic=true").json() is None
+    run = c.post("opportunities/discover?synthetic=true").json()
+    assert 0 < run["eligible"] < run["calculated"]
+    assert run["rejected"]["unavailable"] and run["rejected"]["stale"]
+    assert run["calculated"] + sum(run["rejected"].values()) == len(sources)
+    assert c.get("opportunities").json() == []
+    assert c.get("discovery-runs/latest").json()["synthetic"] is False
+    history = "opportunities?synthetic=true&limit=200&run_id=" + run["run_id"]
+    hits = c.get(history).json()
+    misses = c.get(history + "&eligible=false").json()
+    assert len(hits) == run["eligible"]
+    # The promotional DE Direct listing for the rover beats the cheapest delivered BG quote.
+    (promo,) = [
+        r
+        for r in hits
+        if offers[r["source_id"]]["external_id"] == "sim-4"
+        and offers[r["source_id"]]["seller"] == "Synthetic DE Direct"
+    ]
+    assert offers[promo["destination_id"]]["seller"] == "Synthetic BG Bazaar"
+    assert (promo["selling_price"], promo["profit"]) == ("120.65", "54.02")
+    assert all(
+        r["synthetic"] and r["eligible"] and r["run_id"] == run["run_id"] for r in hits
+    )
+    assert (
+        len({r["source_id"] for r in hits + misses})
+        == len(hits + misses)
+        == run["calculated"]
+    )
     assert len(c.get(f"offers/{hits[0]['destination_id']}/history").json()) == 30
     assert c.put("strategy", json={"min_profit": "500"}).status_code == 200
     assert c.get("strategy").json()["min_profit"] == "500"
-    assert c.post("opportunities/discover").json()["eligible"] == 0
+    empty = c.post("opportunities/discover?synthetic=true").json()
+    assert empty["eligible"] == 0 and empty["calculated"] > 0
+    assert c.get("discovery-runs/latest?synthetic=true").json() == empty
+    assert c.get("opportunities?latest=true&synthetic=true").json() == []
+    assert c.get(history).json() == hits
     with pytest.raises(DBAPIError), sessions.begin() as session:
         session.execute(text("DELETE FROM observations"))
 
@@ -129,7 +154,6 @@ def test_import(api):
     assert upload(row.replace(",4,", ",,")).status_code == 422
     assert upload("").status_code == 422
     assert c.post("opportunities/discover").json()["rejected"] == {
-        "condition": 1,
         "missing exchange rate PLN/EUR": 1,
     }
     assert (
@@ -185,3 +209,252 @@ def test_sample_csv_and_atomicity(api):
     assert submit(source).json()["inserted"] == 0
     assert submit("bad,header\n").status_code == 422
     assert submit(source.replace("2025-01", "2999-01")).status_code == 422
+
+
+HEADER = "gtin,marketplace,external_id,seller,url,price,currency,shipping,available,condition,observed_at\n"
+
+
+def listing(
+    market,
+    identifier,
+    price,
+    *,
+    shipping=0,
+    currency="EUR",
+    available=True,
+    age=0,
+    condition="new",
+    at=None,
+):
+    observed = at or datetime.now(UTC) - timedelta(hours=age)
+    return f"12345670,{market},{identifier},X,https://example.org/a,{price},{currency},{shipping},{available},{condition},{observed.isoformat()}\n"
+
+
+def upload_rows(c, *rows):
+    return c.post(
+        "imports/csv",
+        content=HEADER + "".join(rows),
+        headers={"content-type": "text/csv"},
+    )
+
+
+@pytest.fixture
+def catalog(api):
+    c, sessions = api
+    product = {
+        "gtin": "12345670",
+        "name": "Drill",
+        "mpn": "X",
+        "brand": "Sample",
+        "category": "Tools",
+        "weight_kg": 1,
+        "dimensions_cm": {"length": 20, "width": 20, "height": 8},
+    }
+    assert c.post("products", json=product).status_code == 201
+    for name, country, currency in [
+        ("source", "DE", "EUR"),
+        ("local", "BG", "EUR"),
+        ("foreign", "BG", "PLN"),
+    ]:
+        assert (
+            c.post(
+                "marketplaces",
+                json={
+                    "country": country,
+                    "name": name,
+                    "currency": currency,
+                    "base_url": "https://example.org",
+                },
+            ).status_code
+            == 201
+        )
+    return c, sessions
+
+
+@pytest.mark.parametrize(
+    "overrides,expected",
+    [
+        ({}, False),
+        ({"available": False}, True),
+        ({"age": 49}, True),
+        ({"condition": "used"}, True),
+    ],
+)
+def test_lowest_valid_competitor(catalog, overrides, expected):
+    c, _ = catalog
+    assert (
+        upload_rows(
+            c,
+            listing("source", "buy", 50),
+            listing("local", "high", 100),
+            listing("local", "low", 70, **overrides),
+        ).json()["inserted"]
+        == 3
+    )
+    run = c.post("opportunities/discover").json()
+    assert run["calculated"] == 1 and run["eligible"] == int(expected)
+    (result,) = c.get(
+        "opportunities", params={"latest": True, "eligible": expected}
+    ).json()
+    assert result["assumptions"]["competition"]["price"] == (
+        "100.00" if expected else "70.00"
+    )
+    assert result["eligible"] == expected
+    assert c.get("opportunities?latest=true&synthetic=true").json() == []
+    assert c.get("opportunities?latest=true&run_id=" + run["run_id"]).status_code == 422
+
+
+def test_delivered_fx_and_missing_coverage(catalog):
+    c, _ = catalog
+    assert (
+        upload_rows(
+            c,
+            listing("source", "buy", 50),
+            listing("local", "high", 100),
+            listing("foreign", "cheap", 260, shipping=20, currency="PLN"),
+            listing("local", "misleading", 60, shipping=50),
+        ).status_code
+        == 200
+    )
+    rate = {
+        "base": "PLN",
+        "quote": "EUR",
+        "rate": "0.25",
+        "observed_at": datetime.now(UTC).isoformat(),
+        "source": "test",
+    }
+    assert c.post("rates?synthetic=true", json=rate).status_code == 201
+    run = c.post("opportunities/discover").json()
+    assert run["rejected"] == {"incomplete_competitor_coverage": 1}
+    assert run["calculated"] == 0
+    assert c.get("discovery-runs/latest").json() == run
+    assert c.post("rates", json=rate).status_code == 201
+    run = c.post("opportunities/discover").json()
+    assert run["calculated"] == 1 and not run["eligible"]
+    (result,) = c.get("opportunities?latest=true&eligible=false").json()
+    assert result["selling_price"] == "66.50"
+    assert result["assumptions"]["competition"]["currency"] == "PLN"
+    assert (
+        upload_rows(
+            c, listing("foreign", "cheap", 260, shipping=200, currency="PLN")
+        ).status_code
+        == 200
+    )
+    assert c.post("opportunities/discover").json()["eligible"] == 1
+    assert c.get("opportunities?latest=true").json()[0]["selling_price"] == "95.00"
+
+
+def test_tie_break_and_empty_latest(catalog):
+    c, _ = catalog
+    upload_rows(
+        c,
+        listing("source", "buy", 50),
+        listing("local", "z", 100),
+        listing("local", "a", 95, shipping=5),
+    )
+    for _ in range(2):
+        run = c.post("opportunities/discover").json()
+        (result,) = c.get("opportunities?latest=true").json()
+        assert result["assumptions"]["competition"]["price"] == "95.00"
+    upload_rows(c, listing("source", "buy", 50, available=False))
+    empty = c.post("opportunities/discover").json()
+    assert empty["calculated"] == 0
+    assert c.get("discovery-runs/latest").json() == empty
+    assert c.get("opportunities?latest=true").json() == []
+    assert c.get("opportunities").json() == []
+    assert len(c.get("opportunities?latest=false").json()) == 2
+    assert c.get("opportunities?run_id=" + run["run_id"]).json() == [result]
+    upload_rows(
+        c,
+        listing("source", "buy", 50),
+        listing("local", "z", 100, available=False),
+        listing("local", "a", 95, available=False),
+    )
+    assert c.post("opportunities/discover").json()["rejected"] == {
+        "no_valid_competitor": 1
+    }
+
+
+def test_concurrent_replay_and_newer_quotes(catalog):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from market.adapters.feeds import CSVAdapter
+    from market.application.imports import ingest
+
+    c, sessions = catalog
+    now = datetime.now(UTC)
+    rows = [
+        listing("local", key, 50, at=now - timedelta(hours=2)) for key in ("a", "b")
+    ]
+    newer = [listing("local", key, 60, at=now) for key in ("b", "a")]
+    barrier = Barrier(4)
+
+    def submit(batch):
+        with sessions.begin() as session:
+            session.execute(text("SET LOCAL lock_timeout='5s'"))
+            barrier.wait(timeout=10)
+            return ingest(session, CSVAdapter(HEADER + "".join(batch)))["inserted"]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert sum(pool.map(submit, [rows, newer, rows, newer])) == 4
+    offers = c.get("offers").json()
+    assert len(offers) == 2
+    for offer in offers:
+        assert offer["price"] == "60.00"
+        history = c.get(f"offers/{offer['id']}/history").json()
+        assert [x["price"] for x in history] == ["50.00", "60.00"]
+    conflict = listing("local", "a", 80, condition="used")
+    assert (
+        upload_rows(c, listing("local", "uncommitted", 99), conflict).status_code == 422
+    )
+    assert upload_rows(c, rows[0], conflict).status_code == 422
+    assert c.get("offers").json() == offers
+
+
+def test_independent_import_does_not_wait(catalog):
+    from market.adapters.feeds import CSVAdapter
+    from market.application.imports import ingest
+
+    _, sessions = catalog
+    with sessions.begin() as first:
+        ingest(first, CSVAdapter(HEADER + listing("local", "held", 10)))
+        with sessions.begin() as second:
+            second.execute(text("SET LOCAL lock_timeout='1s'"))
+            assert (
+                ingest(second, CSVAdapter(HEADER + listing("local", "other", 20)))[
+                    "inserted"
+                ]
+                == 1
+            )
+
+
+def test_gtin_inputs(catalog):
+    c, _ = catalog
+    product = c.get("products").json()[0]
+    for field in ("id", "synthetic", "created_at", "updated_at"):
+        del product[field]
+    for gtin in ("96385074", "036000291452", "4006381333931", "10012345000017"):
+        assert c.post("products", json={**product, "gtin": gtin}).status_code == 201
+        invalid = gtin[:-1] + str((int(gtin[-1]) + 1) % 10)
+        assert c.post("products", json={**product, "gtin": invalid}).status_code == 422
+        response = upload_rows(
+            c, listing("source", "bad", 1).replace("12345670", invalid)
+        )
+        assert response.status_code == 422 and "check digit" in response.text
+
+
+def test_legacy_snapshot_survives_migration(catalog):
+    c, _ = catalog
+    upload_rows(c, listing("source", "buy", 50), listing("local", "offer", 100))
+    c.post("opportunities/discover")
+    (snapshot,) = c.get("opportunities").json()
+    config = Config("alembic.ini")
+    command.downgrade(config, "9eb46fc03693")
+    assert c.get("ready").status_code == 503
+    command.upgrade(config, "head")
+    command.check(config)
+    assert c.get("opportunities").json() == []
+    assert c.get(
+        "opportunities", params={"calculated_at": snapshot["calculated_at"]}
+    ).json() == [{**snapshot, "run_id": None}]

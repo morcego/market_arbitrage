@@ -26,6 +26,7 @@ class StrategyConfiguration(Record):
     max_investment: Price = D(300)
     max_age_hours: int = Field(default=48, gt=0, le=87600)
     international_shipping: Money = D(0)
+    last_mile_shipping: Money = D(0)
     per_kg: Money = D("2.20")
     packaging: Money = D(1)
     advertising: Money = D(4)
@@ -114,7 +115,7 @@ def calculate(data: Simulation) -> Result:
         # Clear both VAT denominators before comparing exact threshold boundaries.
         output = 1 + s.output_vat
         revenue = sale / output
-        fixed = s.packaging + s.advertising + s.payment_fixed
+        fixed = s.packaging + s.advertising + s.payment_fixed + s.last_mile_shipping
         available = sale * s.scaled_retention - fixed * output
         profit = (available * factor - scaled_cost * output) / (factor * output)
         cap = min(

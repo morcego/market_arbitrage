@@ -115,8 +115,25 @@ class Strategy(Base):
     __table_args__ = (CheckConstraint("id=1"),)
 
 
+class DiscoveryRun(Entity):
+    __tablename__ = "discovery_runs"
+    source: Mapped[str]
+    destination: Mapped[str]
+    calculated_at: Mapped[datetime]
+    completed_at: Mapped[datetime]
+    calculated: Mapped[int]
+    eligible: Mapped[int]
+    rejected: Mapped[dict[str, Any]]
+    __table_args__ = (
+        Index("latest_run", "synthetic", "source", "destination", "completed_at", "id"),
+    )
+
+
 class ArbitrageOpportunity(Entity):
     __tablename__ = "opportunities"
+    run_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("discovery_runs.id", name="fk_discovery_run")
+    )
     source_id: Mapped[UUID] = mapped_column(ForeignKey("offers.id"), index=True)
     destination_id: Mapped[UUID] = mapped_column(ForeignKey("offers.id"), index=True)
     calculated_at: Mapped[datetime]
@@ -133,5 +150,6 @@ class ArbitrageOpportunity(Entity):
     eligible: Mapped[bool]
     __table_args__ = (
         CheckConstraint("source_id<>destination_id"),
+        UniqueConstraint("run_id", "source_id", name="one_result_per_source"),
         Index("discovery", "calculated_at", "eligible", "profit"),
     )

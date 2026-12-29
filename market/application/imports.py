@@ -1,62 +1,114 @@
 from typing import Any
-from uuid import uuid4
+from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from market.domain.catalog import Adapter
+from market.domain.catalog import Adapter, Listing
 from market.infrastructure.models import Marketplace, Offer, PriceObservation, Product
 
 
+def price_fields(row: Listing) -> dict[str, Any]:
+    return row.model_dump(
+        include={"price", "shipping", "currency", "observed_at", "available"}
+    )
+
+
 def ingest(db: Session, adapter: Adapter, synthetic: bool = False) -> dict[str, int]:
-    db.execute(text("LOCK TABLE offers IN SHARE ROW EXCLUSIVE MODE"))
-    products = {
-        p.gtin: p.id for p in db.scalars(select(Product).filter_by(synthetic=synthetic))
-    }
+    rows = list(adapter.listings())
+    if not rows:
+        raise ValueError("empty import")
+    products = dict(
+        db.execute(
+            select(Product.gtin, Product.id).where(
+                Product.synthetic == synthetic, Product.gtin.in_({r.gtin for r in rows})
+            )
+        )
+        .tuples()
+        .all()
+    )
     markets = {
         m.name: m
-        for m in db.scalars(select(Marketplace).filter_by(synthetic=synthetic))
+        for m in db.scalars(
+            select(Marketplace).where(
+                Marketplace.synthetic == synthetic,
+                Marketplace.name.in_({r.marketplace for r in rows}),
+            )
+        )
     }
-    offers = {(o.marketplace_id, o.external_id): o for o in db.scalars(select(Offer))}
-    history: list[dict[str, Any]] = []
-    for row in adapter.listings():
+    listings: dict[tuple[UUID, str], Listing] = {}
+    for row in rows:
         market = markets.get(row.marketplace)
         if not market or market.currency != row.currency or row.gtin not in products:
             raise ValueError("unknown product, marketplace or currency mismatch")
         key = market.id, row.external_id
-        offer = offers.get(key)
-        price = row.model_dump(
-            include={"price", "shipping", "currency", "observed_at", "available"}
-        )
-        if offer is None:
-            offer = Offer(
-                id=uuid4(),
+        existing = listings.get(key)
+        if existing and (existing.gtin, existing.condition) != (
+            row.gtin,
+            row.condition,
+        ):
+            raise ValueError("listing identity changed")
+        if not existing or row.observed_at > existing.observed_at:
+            listings[key] = row
+
+    # Insert missing identities first. Both phases acquire keys in a stable order.
+    keys = sorted(listings)
+    initial = []
+    for key in keys:
+        row = listings[key]
+        initial.append(
+            dict(
                 product_id=products[row.gtin],
-                marketplace_id=market.id,
+                marketplace_id=key[0],
                 external_id=row.external_id,
                 condition=row.condition,
                 synthetic=synthetic,
                 seller=row.seller,
                 url=str(row.url),
-                **price,
+                **price_fields(row),
             )
-            db.add(offer)
-            offers[key] = offer
-        if offer.product_id != products[row.gtin] or offer.condition != row.condition:
+        )
+    db.execute(
+        insert(Offer).on_conflict_do_nothing(
+            index_elements=["marketplace_id", "external_id"]
+        ),
+        initial,
+    )
+    locked = (
+        select(Offer)
+        .where(tuple_(Offer.marketplace_id, Offer.external_id).in_(keys))
+        .order_by(Offer.marketplace_id, Offer.external_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    offers = {(o.marketplace_id, o.external_id): o for o in db.scalars(locked)}
+    for key, offer in offers.items():
+        row = listings[key]
+        if (offer.product_id, offer.condition, offer.synthetic) != (
+            products[row.gtin],
+            row.condition,
+            synthetic,
+        ):
             raise ValueError("listing identity changed")
         if row.observed_at > offer.observed_at:
             offer.seller = row.seller
             offer.url = str(row.url)
-            for name, value in price.items():
+            for name, value in price_fields(row).items():
                 setattr(offer, name, value)
-        history.append(dict(offer_id=offer.id, synthetic=synthetic, **price))
-    if not history:
-        raise ValueError("empty import")
+
+    history = [
+        dict(
+            offer_id=offers[markets[row.marketplace].id, row.external_id].id,
+            synthetic=synthetic,
+            **price_fields(row),
+        )
+        for row in rows
+    ]
     db.flush()
     stmt = (
         insert(PriceObservation)
         .on_conflict_do_nothing(index_elements=["offer_id", "observed_at"])
         .returning(PriceObservation.id)
     )
-    return {"received": len(history), "inserted": len(db.scalars(stmt, history).all())}
+    return {"received": len(rows), "inserted": len(db.scalars(stmt, history).all())}

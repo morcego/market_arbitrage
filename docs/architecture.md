@@ -18,4 +18,6 @@ flowchart LR
 
 The domain package depends on Pydantic and the standard library. The adapter protocol accepts validated listings from iterable sources. Services coordinate persistence using explicit SQLAlchemy sessions. API handlers own routing, serialization and simple catalog operations. The infrastructure package owns connections and mappings.
 
-Imports serialize writes with a transaction-scoped PostgreSQL table lock. Ordinary reads continue. Discovery loads the selected catalogs in memory, groups by product, and persists valid comparisons in one transaction. This favors a small local dataset. Profile memory and transaction duration before larger feeds. See [ADR 1](decisions/001-monolith.md) and [ADR 2](decisions/002-history.md).
+Imports validate each bounded batch, fetch only referenced GTINs and marketplace names, then insert missing listings with PostgreSQL ON CONFLICT DO NOTHING. They lock only the requested marketplace and listing keys in stable order, recheck identity, and advance current quotes only for newer timestamps. Observation uniqueness handles concurrent replays. A failed batch rolls back all writes.
+
+Discovery groups the selected catalog by product and condition, retains the cheapest delivered quote and flags groups with incomplete currency coverage. Each run and its results commit together. See [ADR 1](decisions/001-monolith.md) and [ADR 2](decisions/002-history.md).
