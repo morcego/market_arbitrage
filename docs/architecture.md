@@ -25,3 +25,11 @@ Discovery groups the selected catalog by product and condition, retains the chea
 ## Merchant collection
 
 An optional synchronous Python worker runs the same collection service as the one-shot CLI. It reads a private TOML plan and reviewed catalog. Network reads and XML parsing happen before opening a database transaction. A PostgreSQL advisory lock serializes publication per dataset. All three feeds use the existing import service in one transaction. If a batch fails, a separate transaction persists a sanitized failure report. No API accepts remote feed URLs.
+
+### Provider boundary
+
+The CLI supplies a Provider to the collection service. Its fetch method returns a Batch of approved products and normalized marketplace snapshots. Each snapshot owns one marketplace, an observation time and a stable listing ID namespace. The Phase 2A route requires one German and two Bulgarian marketplaces. Coverage checks operate on normalized IDs within each namespace. A provider can report a sanitized CollectionError without exposing private input or transport exceptions.
+
+The merchant adapter handles TOML, XML, authentication, retries and field mapping. The shared Pricing model evaluates promotions at an explicit observation time. The application stores the resulting quote. Discovery applies the same condition, availability, freshness, FX and delivered-price rules to every quote. The financial engine accepts a Simulation without provider metadata.
+
+Only merchant XML is wired into the collection CLI. Tests also supply an in-memory synthetic provider to exercise collection, discovery and profitability without marketplace access. Live provider integration belongs to Phase 2B.

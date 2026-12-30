@@ -3,24 +3,26 @@
 import csv
 import time
 import tomllib
-from datetime import datetime
+from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Self
-from xml.etree.ElementTree import Element
+from xml.etree.ElementTree import Element, ParseError
 
 import httpx
 from defusedxml.ElementTree import fromstring
-from pydantic import AwareDatetime, Field, SecretStr, TypeAdapter, model_validator
+from pydantic import Field, SecretStr, model_validator
 
 from market.domain.catalog import Listing, MarketData, ProductData
+from market.domain.collection import Batch, CollectionError, Snapshot
 from market.domain.finance import Money, Record
+from market.domain.pricing import Pricing
 
 G = "{http://base.google.com/ns/1.0}"
 MAX_BYTES = 16 * 1024 * 1024
 
 
-class FeedError(ValueError):
+class FeedError(CollectionError):
     """Diagnostic containing only operator-safe text."""
 
 
@@ -130,17 +132,18 @@ def amount(value: str, currency: str) -> str:
     return number
 
 
-def sale_price(item: Element, feed: Feed, observed: datetime) -> str:
-    regular = amount(field(item, "price"), feed.currency)
+def pricing(item: Element, feed: Feed) -> Pricing:
     sale = field(item, "sale_price")
     period = field(item, "sale_price_effective_date")
-    if sale and period:
-        start, end = map(TypeAdapter(AwareDatetime).validate_python, period.split("/"))
-        if end <= start:
-            raise FeedError("invalid sale dates")
-        if not start <= observed < end:
-            return regular
-    return amount(sale, feed.currency) if sale else regular
+    start, end = period.split("/") if period else (None, None)
+    return Pricing.model_validate(
+        {
+            "regular": amount(field(item, "price"), feed.currency),
+            "sale": amount(sale, feed.currency) if sale else None,
+            "starts_at": start,
+            "ends_at": end,
+        }
+    )
 
 
 def shipping(item: Element, feed: Feed) -> str:
@@ -204,7 +207,7 @@ class MerchantAdapter:
                     "url": field(item, "link"),
                     "condition": field(item, "condition"),
                     "observed_at": observed,
-                    "price": sale_price(item, feed, observed),
+                    "price": pricing(item, feed).at(observed),
                     "currency": feed.currency,
                     "shipping": shipping(item, feed),
                     "available": availability == "in_stock",
@@ -219,3 +222,55 @@ class MerchantAdapter:
 
     def listings(self) -> list[Listing]:
         return self.rows
+
+
+@dataclass
+class MerchantProvider:
+    folder: Path
+    plan: Plan
+    client: httpx.Client
+
+    @property
+    def synthetic(self) -> bool:
+        return self.plan.synthetic
+
+    def fetch(self) -> Batch:
+        stage = "catalog"
+        try:
+            products = catalog(self.folder)
+            snapshots = []
+            for feed in self.plan.feeds:
+                self.client.cookies.clear()
+                stage = f"download {feed.name}"
+                payload = download(self.folder, feed, self.client)
+                stage = f"validate {feed.name}"
+                adapter = MerchantAdapter(feed, products, payload)
+                market = MarketData.model_validate(
+                    feed.model_dump(include=set(MarketData.model_fields))
+                )
+                snapshots.append(
+                    Snapshot(
+                        market, tuple(adapter.listings()), "lego:", adapter.ignored
+                    )
+                )
+            return Batch(products, tuple(snapshots))
+        except (
+            ValueError,
+            OSError,
+            ParseError,
+            httpx.HTTPError,
+            httpx.InvalidURL,
+            csv.Error,
+            OverflowError,
+            LookupError,
+        ) as exc:
+            # Do not expose signed URLs, credentials or validation inputs.
+            reason = (
+                str(exc) if isinstance(exc, CollectionError) else type(exc).__name__
+            )
+            status = (
+                exc.response.status_code
+                if isinstance(exc, httpx.HTTPStatusError)
+                else None
+            )
+            raise CollectionError(reason, stage=stage, status=status) from None

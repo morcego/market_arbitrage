@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 
-from market.adapters.merchant import read_plan
+from market.adapters.merchant import MerchantProvider, read_plan
 from market.application.collection import collect
 from market.infrastructure.db import SessionFactory
 
@@ -26,7 +26,9 @@ def main() -> int:
             print("Check feeds.toml and DE/BG/BG source configuration.", flush=True)
             return 2
         with httpx.Client(timeout=30, trust_env=False) as client:
-            result = collect(args.folder, plan, SessionFactory, client)
+            result = collect(
+                MerchantProvider(args.folder, plan, client), SessionFactory
+            )
         print(
             json.dumps(
                 {

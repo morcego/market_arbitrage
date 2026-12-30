@@ -7,7 +7,12 @@ import httpx
 import pytest
 
 from market import collect as cli
-from market.adapters.merchant import MerchantAdapter, catalog, read_plan
+from market.adapters.merchant import (
+    MerchantAdapter,
+    MerchantProvider,
+    catalog,
+    read_plan,
+)
 from market.application.collection import collect
 
 
@@ -27,9 +32,9 @@ def test_three_exports(api, exports):
     c, sessions = api
     plan = read_plan(exports)
     with httpx.Client() as client:
-        run = collect(exports, plan, sessions, client)
+        run = collect(MerchantProvider(exports, plan, client), sessions)
         assert run.success and run.report["matched_all"] == 1
-        replay = collect(exports, plan, sessions, client)
+        replay = collect(MerchantProvider(exports, plan, client), sessions)
         assert replay.success and all(
             row["inserted"] == 0 for row in replay.report["feeds"].values()
         )
@@ -44,7 +49,7 @@ def test_three_exports(api, exports):
         assert result["landed_cost"] == "52.40"
         path = exports / "two.xml"
         path.write_text(path.read_text().replace("100.00 EUR", "70.00 EUR"))
-        conflict = collect(exports, plan, sessions, client)
+        conflict = collect(MerchantProvider(exports, plan, client), sessions)
         assert (
             not conflict.success and conflict.report["reason"] == "conflicting snapshot"
         )
@@ -57,11 +62,11 @@ def test_three_exports(api, exports):
                 path.read_text(),
             )
         )
-        assert collect(exports, plan, sessions, client).success
+        assert collect(MerchantProvider(exports, plan, client), sessions).success
         assert c.post("opportunities/discover?synthetic=true").json()["eligible"] == 0
         assert len(c.get(f"offers/{result['destination_id']}/history").json()) == 2
         path.write_text(path.read_text().replace("demo-99991", "renumbered"))
-        assert not collect(exports, plan, sessions, client).success
+        assert not collect(MerchantProvider(exports, plan, client), sessions).success
 
 
 def test_network_retry_and_redaction(api, exports, monkeypatch):
@@ -82,8 +87,8 @@ def test_network_retry_and_redaction(api, exports, monkeypatch):
         return httpx.Response(next(statuses), content=(exports / "de.xml").read_bytes())
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        assert collect(exports, plan, sessions, client).success
-        failed = collect(exports, plan, sessions, client)
+        assert collect(MerchantProvider(exports, plan, client), sessions).success
+        failed = collect(MerchantProvider(exports, plan, client), sessions)
         assert not failed.success and failed.report["status"] == 401
         assert "SECRET" not in str(failed.report) and "PRIVATE" not in str(
             failed.report
@@ -135,7 +140,9 @@ def test_stale_export_rolls_back(api, exports):
     c, sessions = api
     shutil.copyfile("examples/merchant/two.xml", exports / "two.xml")
     with httpx.Client() as client:
-        result = collect(exports, read_plan(exports), sessions, client)
+        result = collect(
+            MerchantProvider(exports, read_plan(exports), client), sessions
+        )
     assert not result.success and result.report["reason"] == "stale export"
     for endpoint in ("products", "marketplaces", "offers"):
         assert not c.get(endpoint).json()
