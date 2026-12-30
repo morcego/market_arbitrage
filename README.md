@@ -17,6 +17,10 @@ Make generates a local .env with a random password if missing. For custom ports,
 
 Open [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI JSON](http://127.0.0.1:8000/openapi.json). Rebuild with `make up` after source changes. Stop with `make down`. The database volume persists.
 
+## Collect LEGO offers
+
+Phase 2A supports one German and two Bulgarian merchant exports. Use `make collect-demo` after migration to verify the integration with synthetic files. Configure authorized files or HTTPS feeds before running `make collect` or `make watch`. See [collection setup and feed requirements](docs/collection.md).
+
 ## Discover opportunities
 
 Discovery defaults to real data. Use synthetic=true for the seeded catalog.

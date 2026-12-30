@@ -50,3 +50,7 @@ done
 The example files require the seed and intentionally demonstrate historical backfill with stale dates. For independent data, create products and marketplaces via JSON POST before importing without the synthetic flag. Product creation and CSV ingestion validate the GS1 check digit for GTIN-8, GTIN-12, GTIN-13 and GTIN-14. Preserve leading zeros. Use the exact example headers, a unique marketplace name, its matching currency, explicit shipping (zero if free), new/used/refurbished condition, a boolean availability and a timezone-aware timestamp no later than now. Maximum 5,000 data lines per batch. A marketplace and external ID identify one listing with fixed product and condition. The first observation at a given timestamp wins. Older rows extend history without changing current quotes.
 
 Malformed input returns 422, database constraint conflicts 409 and database connection failures 503. Successful catalog creates return 201. No URL is fetched.
+
+## Collection status
+
+GET /api/v1/collections returns the newest completed collection attempts first. It accepts synthetic (default false), limit (1–200) and offset. Each row contains id, synthetic, completed_at, success and a report. A failure records the stage and sanitized error type. See [collection setup](collection.md). Only the operator CLI can configure or start collectors.

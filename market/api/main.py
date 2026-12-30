@@ -22,6 +22,7 @@ from market.domain.finance import Result, Simulation, StrategyConfiguration, cal
 from market.infrastructure.db import SessionFactory
 from market.infrastructure.models import (
     ArbitrageOpportunity,
+    CollectionRun,
     DiscoveryRun,
     ExchangeRate,
     Marketplace,
@@ -138,7 +139,7 @@ def health() -> dict[str, str]:
 
 @router.get("/ready")
 def ready(db: DB) -> JSONResponse:
-    if not db.scalar(text("select to_regclass('discovery_runs') is not null")):
+    if not db.scalar(text("select to_regclass('collection_runs') is not null")):
         return JSONResponse({"status": "migrations required"}, 503)
     return JSONResponse({"status": "ready"})
 
@@ -307,6 +308,30 @@ def opportunities(
     if calculated_at:
         q = q.filter_by(calculated_at=calculated_at)
     return page.load(db, q, ArbitrageOpportunity, getattr(ArbitrageOpportunity, sort))
+
+
+class CollectionView(EntityView):
+    completed_at: datetime
+    success: bool
+    report: dict[str, Any]
+
+
+@router.get("/collections", response_model=list[CollectionView])
+def collections(
+    db: DB,
+    synthetic: bool = False,
+    limit: Annotated[int, Field(ge=1, le=200)] = 20,
+    offset: Annotated[int, Field(ge=0)] = 0,
+) -> list[CollectionRun]:
+    return list(
+        db.scalars(
+            select(CollectionRun)
+            .filter_by(synthetic=synthetic)
+            .order_by(CollectionRun.completed_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+    )
 
 
 app.include_router(router)

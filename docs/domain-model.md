@@ -18,3 +18,5 @@ erDiagram
 - PostgreSQL uses timezone-aware timestamps, UTC sessions, numeric monetary columns and JSON decimal strings for snapshots. All seeded entities carry synthetic=true. The import service resolves records within the selected dataset.
 
 A discovery run records a UUID, countries, synthetic flag, start and completion times, counts and rejection reasons. A unique constraint on run_id and source_id enforces one comparison per source. Legacy snapshots have no run ID because earlier executions could contain duplicate sources and mix datasets.
+
+CollectionRun records a UUID, completion time, synthetic flag, success flag and JSON report for each collection attempt. Its lifecycle is separate from discovery. Repeated exports can yield new run reports without duplicating observations.

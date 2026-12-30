@@ -1,0 +1,23 @@
+synthetic = true
+interval_minutes = 360
+
+[[feeds]]
+name = "Synthetic LEGO DE"
+country = "DE"
+currency = "EUR"
+base_url = "https://de.example/"
+location = "de.xml"
+
+[[feeds]]
+name = "Synthetic LEGO BG One"
+country = "BG"
+currency = "EUR"
+base_url = "https://one.example/"
+location = "one.xml"
+
+[[feeds]]
+name = "Synthetic LEGO BG Two"
+country = "BG"
+currency = "EUR"
+base_url = "https://two.example/"
+location = "two.xml"

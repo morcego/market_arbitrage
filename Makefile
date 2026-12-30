@@ -20,7 +20,19 @@ lint:
 typecheck:
 	uv run --locked mypy market
 down:
-	docker compose down
+	docker compose --profile collector down
 
 .env:
 	@umask 077; password=$$(openssl rand -hex 24) && echo "POSTGRES_PASSWORD=$$password" > .env
+
+.PHONY: collect collect-demo watch stop-watch
+collect:
+	uv run --locked python -m market.collect
+collect-demo:
+	@set -e; temp=$$(mktemp -d); trap 'rm -rf "$$temp"' EXIT; \
+	uv run --locked python examples/merchant/demo.py "$$temp/demo"; \
+	uv run --locked python -m market.collect --folder "$$temp/demo"
+watch:
+	COLLECTOR_UID=$$(id -u) COLLECTOR_GID=$$(id -g) docker compose --profile collector up -d --build collector
+stop-watch:
+	docker compose --profile collector stop collector
