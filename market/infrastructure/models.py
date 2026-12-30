@@ -153,3 +153,10 @@ class ArbitrageOpportunity(Entity):
         UniqueConstraint("run_id", "source_id", name="one_result_per_source"),
         Index("discovery", "calculated_at", "eligible", "profit"),
     )
+
+
+class CollectionRun(Entity):
+    __tablename__ = "collection_runs"
+    completed_at: Mapped[datetime] = mapped_column(index=True)
+    success: Mapped[bool]
+    report: Mapped[dict[str, Any]]

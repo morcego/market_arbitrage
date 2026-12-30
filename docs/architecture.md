@@ -21,3 +21,7 @@ The domain package depends on Pydantic and the standard library. The adapter pro
 Imports validate each bounded batch, fetch only referenced GTINs and marketplace names, then insert missing listings with PostgreSQL ON CONFLICT DO NOTHING. They lock only the requested marketplace and listing keys in stable order, recheck identity, and advance current quotes only for newer timestamps. Observation uniqueness handles concurrent replays. A failed batch rolls back all writes.
 
 Discovery groups the selected catalog by product and condition, retains the cheapest delivered quote and flags groups with incomplete currency coverage. Each run and its results commit together. See [ADR 1](decisions/001-monolith.md) and [ADR 2](decisions/002-history.md).
+
+## Merchant collection
+
+An optional synchronous Python worker runs the same collection service as the one-shot CLI. It reads a private TOML plan and reviewed catalog. Network reads and XML parsing happen before opening a database transaction. A PostgreSQL advisory lock serializes publication per dataset. All three feeds use the existing import service in one transaction. If a batch fails, a separate transaction persists a sanitized failure report. No API accepts remote feed URLs.

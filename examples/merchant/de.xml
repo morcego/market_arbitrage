@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:g="http://base.google.com/ns/1.0" version="2.0">
+  <channel>
+    <title>Synthetic LEGO export</title>
+    <lastBuildDate>Sat, 01 Jan 2000 00:00:00 GMT</lastBuildDate>
+    <item>
+      <g:id>demo-99991</g:id>
+      <g:title>Synthetic LEGO lunar laboratory</g:title>
+      <g:link>https://de.example/99991</g:link>
+      <g:brand>LEGO</g:brand>
+      <g:mpn>99991</g:mpn>
+      <g:gtin>2999999999991</g:gtin>
+      <g:condition>new</g:condition>
+      <g:availability>in_stock</g:availability>
+      <g:price>45.00 EUR</g:price>
+      <g:shipping>
+        <g:country>DE</g:country>
+        <g:price>3.00 EUR</g:price>
+      </g:shipping>
+    </item>
+  </channel>
+</rss>

@@ -1,4 +1,4 @@
-name: Phase 1
+name: Market Arbitrage
 on: [push, pull_request]
 permissions:
   contents: read
@@ -13,11 +13,12 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install uv==0.14.0
       - run: make lint typecheck test
-      - run: make up migrate seed
+      - run: make up migrate seed collect-demo
       - run: |
           curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8000/api/v1/ready
           api=http://127.0.0.1:8000/api/v1
           curl -fsS -X POST "$api/opportunities/discover" | jq -e '.synthetic == false and .calculated == 0'
+          curl -fsS "$api/collections?synthetic=true" | jq -e '.[0].success and .[0].report.matched_all == 1'
           run=$(curl -fsS -X POST "$api/opportunities/discover?synthetic=true")
           id=$(jq -er '.run_id' <<< "$run")
           curl -fsS "$api/opportunities?synthetic=true&latest=true" | jq -e --arg id "$id" 'length > 0 and all(.[]; .run_id == $id and .synthetic and .eligible)'
